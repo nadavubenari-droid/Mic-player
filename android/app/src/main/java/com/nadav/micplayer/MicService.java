@@ -144,9 +144,16 @@ public class MicService extends Service implements Runnable {
                 if (n <= 0) continue;
                 float g = gain;
                 if (g != 1f) {
+                    // Boost, then a soft limiter: quiet sounds are raised as-is, loud peaks are
+                    // rounded off smoothly instead of crackling.
                     for (int i = 0; i < n; i++) {
-                        int v = (int) (buf[i] * g);
-                        buf[i] = (short) (v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+                        double x = buf[i] * g / 32768.0;
+                        double a = Math.abs(x);
+                        if (a > 0.7) {
+                            double y = 0.7 + 0.3 * Math.tanh((a - 0.7) / 0.3);
+                            x = x < 0 ? -y : y;
+                        }
+                        buf[i] = (short) (x * 32767);
                     }
                 }
                 trk.write(buf, 0, n);

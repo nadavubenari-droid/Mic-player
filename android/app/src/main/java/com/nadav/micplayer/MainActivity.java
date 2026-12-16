@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
         volText.setGravity(Gravity.START);
         card.addView(volText);
         SeekBar vol = new SeekBar(this);
-        vol.setMax(400);
+        vol.setMax(2000);
         vol.setProgress(prefs.getInt("vol", 100));
         vol.setPadding(dp(8), dp(16), dp(8), dp(8));
         vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
