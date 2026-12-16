@@ -108,6 +108,19 @@ public class MainActivity extends Activity {
             }
         });
         card.addView(raw);
+
+        MicService.autoLevel = prefs.getBoolean("auto", true);
+        android.widget.Switch auto = new android.widget.Switch(this);
+        auto.setText("Auto loudness (boosts quiet sound automatically)");
+        auto.setTextColor(Color.WHITE);
+        auto.setTextSize(15);
+        auto.setPadding(0, dp(14), 0, 0);
+        auto.setChecked(MicService.autoLevel);
+        auto.setOnCheckedChangeListener((s, on) -> {
+            MicService.autoLevel = on;
+            prefs.edit().putBoolean("auto", on).apply();
+        });
+        card.addView(auto);
         root.addView(card, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         TextView note = text("Keeps running with the screen off. Stop it from here or from the notification. "
@@ -163,7 +176,12 @@ public class MainActivity extends Activity {
         btn.setTextColor(on ? 0xFF05231A : Color.WHITE);
         btn.setText(on ? "Stop" : "Start");
         String i = MicService.info;
-        status.setText(on ? "Live · " + i : (i.startsWith("Error") ? i : "Tap Start"));
+        if (on) {
+            int db = (int) Math.round(20 * Math.log10(Math.max(1e-5, MicService.level)));
+            status.setText("Live · " + i + "\nMic level " + db + " dB");
+        } else {
+            status.setText(i.startsWith("Error") ? i : "Tap Start");
+        }
     }
 
     @Override protected void onResume() { super.onResume(); ui.post(tick); }
