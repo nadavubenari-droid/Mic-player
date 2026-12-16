@@ -28,7 +28,7 @@ public class MicService extends Service implements Runnable {
     static volatile float gain = 1f;
     static volatile String info = "";
     static volatile boolean rawMic = false;
-    static volatile boolean autoLevel = true;
+    static final float RAW_BOOST = 10f;
     static volatile float level = 0f;
 
     private Thread thread;
@@ -134,7 +134,7 @@ public class MicService extends Service implements Runnable {
             int size = Math.min(capacity, frames * 2);
             trk.setBufferSizeInFrames(size);
             int underruns = 0;
-            float env = 0.01f, agc = 1f;
+            float env = 0.01f;
             float release = (float) Math.exp(-frames / (rate * 1.5));
 
             short[] buf = new short[frames];
@@ -155,12 +155,7 @@ public class MicService extends Service implements Runnable {
                 env = Math.max(peak, env * release);
                 level = env;
                 float g = gain;
-                if (autoLevel) {
-                    // Aim for loud peaks around 60% of full scale, up to 60x boost.
-                    float target = Math.max(1f, Math.min(60f, 0.6f / env));
-                    agc = target < agc ? target : agc + (target - agc) * 0.02f;
-                    g *= agc;
-                }
+                if (raw) g *= RAW_BOOST; // the raw mic comes in much quieter
                 if (g != 1f) {
                     // Boost, then a soft limiter: quiet sounds are raised as-is, loud peaks are
                     // rounded off smoothly instead of crackling.
