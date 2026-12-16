@@ -91,6 +91,23 @@ public class MainActivity extends Activity {
         });
         volText.setText("Volume  " + vol.getProgress() + "%");
         card.addView(vol);
+
+        MicService.rawMic = prefs.getBoolean("raw", false);
+        android.widget.Switch raw = new android.widget.Switch(this);
+        raw.setText("Raw mic (less processing, may be noisier)");
+        raw.setTextColor(Color.WHITE);
+        raw.setTextSize(15);
+        raw.setPadding(0, dp(14), 0, 0);
+        raw.setChecked(MicService.rawMic);
+        raw.setOnCheckedChangeListener((s, on) -> {
+            MicService.rawMic = on;
+            prefs.edit().putBoolean("raw", on).apply();
+            if (MicService.running) {
+                stopService(new Intent(this, MicService.class));
+                ui.postDelayed(() -> startForegroundService(new Intent(this, MicService.class)), 600);
+            }
+        });
+        card.addView(raw);
         root.addView(card, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         TextView note = text("Keeps running with the screen off. Stop it from here or from the notification. "

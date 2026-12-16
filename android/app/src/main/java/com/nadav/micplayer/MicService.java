@@ -27,6 +27,7 @@ public class MicService extends Service implements Runnable {
     static volatile boolean running = false;
     static volatile float gain = 1f;
     static volatile String info = "";
+    static volatile boolean rawMic = false;
 
     private Thread thread;
     private volatile boolean go;
@@ -84,8 +85,10 @@ public class MicService extends Service implements Runnable {
         AudioManager am = getSystemService(AudioManager.class);
         int rate = prop(am, AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE, 48000);
         int frames = prop(am, AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER, 256);
-        boolean raw = "true".equals(am.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED));
-        int source = raw ? MediaRecorder.AudioSource.UNPROCESSED : MediaRecorder.AudioSource.VOICE_RECOGNITION;
+        boolean hasRaw = "true".equals(am.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED));
+        boolean raw = rawMic;
+        int source = !raw ? MediaRecorder.AudioSource.MIC
+                : (hasRaw ? MediaRecorder.AudioSource.UNPROCESSED : MediaRecorder.AudioSource.VOICE_RECOGNITION);
 
         int minIn = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         int minOut = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -113,20 +116,28 @@ public class MicService extends Service implements Runnable {
                             .setSampleRate(rate)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build())
-                    .setBufferSizeInBytes(Math.max(minOut, frames * 4))
+                    .setBufferSizeInBytes(Math.max(minOut, frames * 2 * 16))
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                     .build();
 
             boolean fast = trk.getPerformanceMode() == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY;
-            info = rate / 1000 + " kHz · " + frames + "-frame buffer · "
-                    + (fast ? "fast audio path" : "standard audio path")
+            String base = rate / 1000 + " kHz · " + (fast ? "fast path" : "standard path")
                     + (raw ? " · raw mic" : "");
+
+            // Start with the smallest output buffer and grow it only when the sound
+            // actually breaks up (underrun). This keeps the delay as low as the phone allows
+            // without crackling.
+            int capacity = trk.getBufferCapacityInFrames();
+            int size = Math.min(capacity, frames * 2);
+            trk.setBufferSizeInFrames(size);
+            int underruns = 0;
 
             short[] buf = new short[frames];
             trk.play();
             rec.startRecording();
             running = true;
+            info = base + " · " + (size * 1000 / rate) + " ms buffer";
 
             while (go) {
                 int n = rec.read(buf, 0, buf.length);
@@ -138,8 +149,16 @@ public class MicService extends Service implements Runnable {
                         buf[i] = (short) (v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
                     }
                 }
-                // Non-blocking: if the output is behind, drop audio instead of letting the delay grow.
-                trk.write(buf, 0, n, AudioTrack.WRITE_NON_BLOCKING);
+                trk.write(buf, 0, n);
+
+                int u = trk.getUnderrunCount();
+                if (u > underruns) {
+                    underruns = u;
+                    if (size < capacity) {
+                        size = trk.setBufferSizeInFrames(Math.min(capacity, size + frames));
+                        info = base + " · " + (size * 1000 / rate) + " ms buffer";
+                    }
+                }
             }
         } catch (Exception e) {
             info = "Error: " + e.getMessage();
