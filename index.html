@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0d1b1e">
+<title>Mic Monitor</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1b1e;--card:#15292d;--ink:#eaf6f4;--dim:#8fb3ae;--acc:#2ee6a8;--warn:#ffb547;--bad:#ff6b6b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:20px 16px 40px}
+h1{font-size:28px;margin:8px 0 4px;font-weight:700}
+p.sub{color:var(--dim);margin:0 0 20px;text-align:center}
+#go{width:190px;height:190px;border-radius:50%;border:0;background:var(--card);color:var(--ink);font:700 22px system-ui;box-shadow:0 0 0 6px #1f3a3f;cursor:pointer;transition:background .2s,box-shadow .2s;-webkit-tap-highlight-color:transparent}
+#go.on{background:var(--acc);color:#05231a;box-shadow:0 0 0 6px #1f3a3f,0 0 40px #2ee6a855}
+#go:focus-visible{outline:3px solid var(--acc);outline-offset:6px}
+.meter{width:100%;max-width:420px;height:14px;background:var(--card);border-radius:7px;overflow:hidden;margin:24px 0 6px}
+.meter div{height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--warn) 75%,var(--bad));transition:width .05s}
+#stat{color:var(--dim);font-size:14px;min-height:21px;text-align:center}
+.panel{width:100%;max-width:420px;background:var(--card);border-radius:16px;padding:16px;margin-top:20px}
+label{display:block;margin:6px 0 14px}
+label span{display:flex;justify-content:space-between;font-size:15px}
+input[type=range]{width:100%;height:36px;accent-color:var(--acc)}
+.row{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid #23403f;font-size:15px}
+.row input{width:24px;height:24px;accent-color:var(--acc)}
+.note{font-size:13px;color:var(--dim);margin-top:16px;max-width:420px;text-align:center}
+.err{color:var(--bad)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<h1>Mic Monitor</h1>
+<p class="sub">Hear your microphone live in your earphones</p>
+
+<button id="go" aria-pressed="false">Start</button>
+<div class="meter" aria-hidden="true"><div id="lvl"></div></div>
+<div id="stat">Plug in earphones first, then tap Start</div>
+
+<div class="panel">
+  <label><span>Volume <b id="volv">100%</b></span>
+    <input id="vol" type="range" min="0" max="400" value="100" step="5"></label>
+  <label><span>Treble cut (less hiss) <b id="lpv">Off</b></span>
+    <input id="lp" type="range" min="2000" max="20000" value="20000" step="500"></label>
+  <div class="row"><span>Noise suppression</span><input id="ns" type="checkbox"></div>
+  <div class="row"><span>Echo cancellation</span><input id="ec" type="checkbox"></div>
+  <div class="row"><span>Auto gain</span><input id="ag" type="checkbox"></div>
+  <div class="row"><span>Keep screen on</span><input id="wl" type="checkbox" checked></div>
+</div>
+
+<p class="note">Leave the three filters off for the lowest delay. Wired or USB‑C earphones are much faster than Bluetooth. Using the phone speaker will cause loud feedback.</p>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const go=$('go'),stat=$('stat'),lvl=$('lvl');
+let ctx,stream,src,gain,lp,an,raf,lock;
+
+async function start(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:$('ec').checked,noiseSuppression:$('ns').checked,autoGainControl:$('ag').checked,
+      latency:0,channelCount:1}});
+  }catch(e){stat.innerHTML='<span class="err">Microphone blocked: '+(e.name||'error')+'. Allow mic access and try again.</span>';return}
+  ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:0});
+  if(ctx.state==='suspended')await ctx.resume();
+  src=ctx.createMediaStreamSource(stream);
+  lp=ctx.createBiquadFilter();lp.type='lowpass';
+  gain=ctx.createGain();
+  an=ctx.createAnalyser();an.fftSize=512;
+  src.connect(lp).connect(gain).connect(ctx.destination);
+  gain.connect(an);
+  setVol();setLp();
+  go.textContent='Stop';go.classList.add('on');go.setAttribute('aria-pressed','true');
+  showLatency();meter();keepAwake();
+}
+
+function stop(){
+  cancelAnimationFrame(raf);
+  stream&&stream.getTracks().forEach(t=>t.stop());
+  ctx&&ctx.close();ctx=null;stream=null;
+  lock&&lock.release().catch(()=>{});lock=null;
+  lvl.style.width='0';
+  go.textContent='Start';go.classList.remove('on');go.setAttribute('aria-pressed','false');
+  stat.textContent='Stopped';
+}
+
+function showLatency(){
+  if(!ctx)return;
+  const ms=Math.round(((ctx.baseLatency||0)+(ctx.outputLatency||0))*1000);
+  stat.textContent='Live'+(ms?' · about '+ms+' ms audio delay (plus mic)':'');
+  setTimeout(showLatency,1500);
+}
+
+function meter(){
+  const d=new Float32Array(an.fftSize);
+  const tick=()=>{an.getFloatTimeDomainData(d);let s=0;for(const v of d)s+=v*v;
+    lvl.style.width=Math.min(100,Math.sqrt(s/d.length)*300)+'%';raf=requestAnimationFrame(tick)};
+  tick();
+}
+
+async function keepAwake(){
+  if(!$('wl').checked||!('wakeLock' in navigator))return;
+  try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+}
+
+function setVol(){const v=+$('vol').value;$('volv').textContent=v+'%';gain&&gain.gain.setTargetAtTime(v/100,ctx.currentTime,.02)}
+function setLp(){const v=+$('lp').value;$('lpv').textContent=v>=20000?'Off':(v/1000).toFixed(1)+' kHz';lp&&(lp.frequency.value=v)}
+
+go.addEventListener('click',()=>ctx?stop():start());
+$('vol').addEventListener('input',setVol);
+$('lp').addEventListener('input',setLp);
+for(const id of ['ns','ec','ag'])$(id).addEventListener('change',async()=>{if(ctx){stop();await start()}});
+$('wl').addEventListener('change',()=>{if(!$('wl').checked&&lock){lock.release();lock=null}else if(ctx)keepAwake()});
+document.addEventListener('visibilitychange',()=>{if(ctx&&document.visibilityState==='visible')keepAwake()});
+try{for(const id of ['vol','lp','ns','ec','ag','wl']){const k='mm_'+id,v=localStorage.getItem(k),el=$(id);
+  if(v!==null){el.type==='checkbox'?el.checked=v==='1':el.value=v}
+  el.addEventListener('change',()=>{try{localStorage.setItem(k,el.type==='checkbox'?(el.checked?'1':'0'):el.value)}catch(e){}})}}catch(e){}
+setVol();setLp();
+}
+</script>
+</body>
+</html>
